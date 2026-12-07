@@ -508,7 +508,7 @@ function drawStory(){
   g+=[0,6,n-1].map(i=>`<text class="tk" x="${x(i)}" y="${H-6}" text-anchor="${i?i===n-1?'end':'middle':'start'}">${dts(P[i].t,'m',1)}</text>`).join('');
   g+=`<path class="gh" d="${path(pv)}"/><path class="gh" d="${path(cv)}"/><path class="gh" d="${path(F,1)}"/>`;
   g+=`<g clip-path="url(#kst)"><path class="ln" style="stroke-width:3" d="${path(pv)}"/><path class="ln" style="stroke-dasharray:6 5" d="${path(cv)}"/><path class="ln" style="stroke:var(--mute);stroke-width:2.5" d="${path(F,1)}"/></g>`;
-  g+=notes.map(([i,t],q)=>`<g class="ann" data-i="${i}" opacity="0" style="transition:opacity .5s"><line x1="${x(i)}" x2="${x(i)}" y1="${pt}" y2="${H-pb}" stroke="currentColor" stroke-width=".7" stroke-dasharray="1 3"/><text x="${x(i)-6}" y="${pt+10+q*16}" text-anchor="end" font-size="12" font-family="Courier Prime,monospace" fill="currentColor">${esc(t)}</text></g>`).join('');
+  g+=notes.map(([i,t],q)=>`<g class="ann" data-i="${i}" opacity="0" style="transition:opacity .5s"><line x1="${x(i)}" x2="${x(i)}" y1="${pt}" y2="${H-pb}" stroke="currentColor" stroke-width=".7" stroke-dasharray="1 3"/><text x="${x(i)<W*.3?x(i)+6:x(i)-6}" y="${pt+10+q*16}" text-anchor="${x(i)<W*.3?'start':'end'}" font-size="12" font-family="Courier Prime,monospace" fill="currentColor">${esc(t)}</text></g>`).join('');
   g+=['PCE','core','fed funds'].map((t,q)=>`<text class="tk" id="lb${q}" style="fill:var(--ink)">${t}</text>`).join('');
   g+=`<circle id="d0" r="5" fill="currentColor"/><circle id="d1" r="4" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><circle id="d2" r="4" fill="var(--mute)"/>`;
   sv.style.color='var(--ink)';sv.innerHTML=g;SG={x,y,n,P,pv,cv,F};storyP(SG.q??0);
