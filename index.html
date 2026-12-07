@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MacroView</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,300;0,400;1,300&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a quiet instrument panel; numbers first, almost no prose.
+   IDEA: a typed ticker tape: every official series is a price chart you scrub by scrolling through time.
+   PICTURE: the health dial, the Fed call, sector scores, then a wall of scroll-animated charts.
+   COLOUR and TYPE: black ink on white paper, one grey; Crimson Pro for names, Courier Prime for every figure.
+   LAYOUT: left-aligned, wide chart grid, sticky range bar; text only where a chart needs a label. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0d0d);--ink:light-dark(#111,#ececec);--mute:light-dark(#707070,#9a9a9a);--rule:light-dark(#e2e2e2,#2a2a2a);--wash:light-dark(#f5f5f3,#171717)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:300 18px/1.5 "Crimson Pro","Times New Roman",Times,serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+.mono,.num{font-family:"Courier Prime","Courier New",monospace;font-weight:400}
+a{color:inherit;text-underline-offset:3px}
+.wrap{max-width:1320px;margin:0 auto;padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
+.tk{font:12px "Courier Prime",monospace;fill:var(--mute)}
+.caret{display:inline-block;width:.5ch;margin-left:2px;border-right:2px solid currentColor;animation:blink 1s steps(1) infinite;height:.85em;vertical-align:-.05em}
+@keyframes blink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 20px;padding:16px 0;border-bottom:1px solid var(--ink);font-size:13px;color:var(--mute)}
+.mast{font-weight:300;font-size:clamp(64px,15.5vw,212px);line-height:.86;letter-spacing:-.035em;margin:clamp(20px,3vw,40px) 0 0;white-space:nowrap}
+.mast em{font-style:italic}
+.sub0{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 20px;border-bottom:1px solid var(--ink);padding:12px 0 14px;font-size:14px}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(24px,5vw,72px);align-items:center;padding:clamp(28px,4vw,56px) 0}
+.dial{position:relative;aspect-ratio:400/236;width:100%;max-width:560px}
+.dial svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.dial .big{position:absolute;left:0;right:0;bottom:4%;text-align:center}
+.dial .big b{display:block;font-size:clamp(72px,11vw,128px);line-height:.9;font-weight:400}
+.dial .big span{font-size:14px;color:var(--mute)}
+h1{font-weight:300;font-size:clamp(30px,3.6vw,44px);line-height:1.05;margin:0 0 18px;text-wrap:balance;min-height:2.1em}
+.pillar{display:grid;grid-template-columns:9em minmax(0,1fr) 2.4em;gap:14px;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule);font-size:17px}
+.pillar .bar{height:5px;background:var(--wash);position:relative}
+.pillar .bar i{position:absolute;inset:0 auto 0 0;width:0;background:var(--ink);transition:width 1.6s cubic-bezier(.2,.7,.1,1)}
+.pillar .n{text-align:right}
+.pillar small{display:block;color:var(--mute);font:13px/1.3 "Courier Prime",monospace}
+@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="wrap">
+  <div class="top mono"><span>Official U.S. data via FRED · BLS · BEA · Federal Reserve · Census · Treasury</span><span id="asof">Loading data…</span></div>
+  <div class="mast">Macro<em>View</em></div>
+  <div class="sub0 mono"><span>The economy, scored and charted</span><span>FOMC decision Wed Dec 9 · Nov CPI Thu Dec 10</span></div>
+  <section class="hero" id="score">
+    <div class="dial"><svg id="dial" viewBox="0 0 400 236" aria-label="Economic health dial"></svg>
+      <div class="big"><b class="num" id="scoreN">0</b><span class="mono" id="scoreL">of 100</span></div></div>
+    <div>
+      <h1 id="hl" data-text="Running hot: strong growth, sticky inflation, tight money."></h1>
+      <div id="pillars"></div>
+    </div>
+  </section>
+</div>
+
+<style>
+.call{border-top:1px solid var(--ink);border-bottom:1px solid var(--ink);padding-top:clamp(24px,3vw,40px);padding-bottom:clamp(24px,3vw,40px)}
+.call .g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(24px,4vw,64px)}
+.call .k{font-size:13px;color:var(--mute)}
+.call .move{font-size:clamp(56px,8vw,104px);line-height:.95;margin:6px 0 8px;font-weight:400}
+.call .to{font-size:clamp(20px,2.2vw,26px)}
+.odds{display:grid;grid-template-columns:8.5em minmax(0,1fr) 3.4em;gap:12px;align-items:center;font-size:14px;margin-top:10px}
+.odds .bar{height:5px;background:var(--wash);position:relative}.odds .bar i{position:absolute;inset:0 auto 0 0;background:var(--ink)}
+.why{list-style:none;padding:0;margin:0}
+.why li{display:grid;grid-template-columns:7.2em minmax(0,1fr);gap:14px;padding:9px 0;border-bottom:1px solid var(--rule);font-size:17px;line-height:1.35}
+.why li b{font:400 15px "Courier Prime",monospace}
+.btn{font:15px "Courier Prime",monospace;background:var(--ink);color:var(--bg);border:1px solid var(--ink);padding:0 20px;min-height:46px;cursor:pointer;margin-top:18px;transition:background .25s,color .25s}
+.btn[aria-pressed=true]{background:var(--bg);color:var(--ink)}
+.btn:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.outl{display:grid;grid-template-rows:0fr;transition:grid-template-rows .7s cubic-bezier(.2,.7,.1,1)}
+.outl.open{grid-template-rows:1fr}.outl>div{overflow:hidden}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font:15px "Courier Prime",monospace}
+th,td{padding:9px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th{font-weight:400;color:var(--mute);font-size:13px}th:first-child,td:first-child{text-align:left;font-family:"Crimson Pro",serif;font-size:17px;white-space:normal}
+.note{font:12px/1.5 "Courier Prime",monospace;color:var(--mute);margin:8px 0 0}
+@media(max-width:860px){.call .g{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="call wrap" id="call">
+  <div class="g">
+    <div>
+      <div class="k mono">Next Fed move · our call for Wed, Dec 9</div>
+      <div class="move num">+25 bp</div>
+      <div class="to">to a target range of <span class="num">4.00–4.25%</span>, then a pause through at least Q1 2027.</div>
+      <div class="odds mono"><span>Our confidence</span><span class="bar"><i style="width:90%"></i></span><span>90%</span></div>
+      <div class="odds mono"><span>Market pricing</span><span class="bar"><i style="width:97%"></i></span><span>~97%</span></div>
+      <p class="note">Market: CME FedWatch, Dec 4 (≈3% for +50 bp). Fed's own September dot plot: 4.1% midpoint at end-2026 and end-2027.</p>
+      <button class="btn" id="ob" aria-pressed="false" aria-controls="outl">Show 6–12 month outlook after the hike</button>
+    </div>
+    <ul class="why" id="why"></ul>
+  </div>
+  <div class="outl" id="outl"><div>
+    <h3 style="font-weight:400;font-size:26px;margin:34px 0 4px">Outlook: 6 and 12 months after a December hike</h3>
+    <p class="note" style="margin:0 0 12px">Our projections, anchored to the FOMC's September 2026 median projections (SEP) where the Fed publishes one. Dashed lines now extend the charts below.</p>
+    <div class="scroll"><table><thead><tr><th>Indicator</th><th>Latest</th><th>Jun 2027</th><th>Dec 2027</th><th>Fed SEP, Q4 2027</th></tr></thead><tbody id="oT"></tbody></table></div>
+  </div></div>
+</section>
+
+<style>
+.board{padding-top:clamp(32px,4vw,56px);padding-bottom:10px}
+.board h2{font-weight:300;font-size:clamp(28px,3.4vw,40px);margin:0 0 4px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:0;border-top:1px solid var(--ink);margin-top:18px}
+.tile{display:block;text-decoration:none;padding:16px 16px 18px 0;border-bottom:1px solid var(--rule);transition:background .3s}
+.tile:hover{background:var(--wash)}
+.tile .n{font-size:15px}.tile b{display:block;font-size:clamp(42px,4.4vw,56px);line-height:1;font-weight:400;margin:6px 0}
+.tile .bar{display:block;height:4px;background:var(--wash);margin-right:12px;position:relative}.tile .bar i{position:absolute;inset:0 auto 0 0;width:0;background:var(--ink);transition:width 1.4s cubic-bezier(.2,.7,.1,1)}
+.tile small{display:block;font:12px "Courier Prime",monospace;color:var(--mute);margin-top:6px}
+</style>
+<section class="board wrap">
+  <h2>Sector scores</h2>
+  <p class="note" style="margin:0">Each indicator's latest reading is compared with its own 2006–2026 history (z-score, COVID months excluded), signed so higher is healthier, mapped to 0–100. 50 = historically normal.</p>
+  <div class="tiles" id="tiles"></div>
+</section>
+
+<style>
+.story{height:280vh;position:relative;border-top:1px solid var(--ink);margin-top:40px}
+.stick{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;padding-top:22px;padding-bottom:18px}
+.sh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:10px 30px}
+.sh h2{font-weight:300;font-size:clamp(26px,3.2vw,38px);margin:0;line-height:1.1}
+.rd{display:flex;flex-wrap:wrap;gap:8px 28px}
+.rd div{font-size:13px;color:var(--mute)}.rd b{display:block;color:var(--ink);font-size:clamp(22px,2.6vw,32px);font-weight:400;line-height:1.1}
+.story .fig{flex:1;position:relative;margin-top:14px;min-height:240px}
+.story svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.prog{height:2px;background:var(--rule);margin-top:10px}.prog i{display:block;height:100%;width:0;background:var(--ink)}
+</style>
+<section class="story" id="story"><div class="stick wrap">
+  <div class="sh">
+    <h2>Inflation vs. the Fed, last 13 months</h2>
+    <div class="rd mono"><div>Month<b id="r-d">—</b></div><div>PCE<b id="r-p">—</b></div><div>Core PCE<b id="r-c">—</b></div><div>Fed funds<b id="r-f">—</b></div><div>Real policy rate<b id="r-r">—</b></div></div>
+  </div>
+  <div class="fig"><svg id="sv" aria-label="PCE, core PCE and fed funds rate"></svg></div>
+  <div class="prog"><i id="pg"></i></div>
+</div></section>
+
+<style>
+.bar2{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-top:1px solid var(--ink);border-bottom:1px solid var(--rule)}
+.bar2 .wrap{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding-top:8px;padding-bottom:8px;font-size:13px;color:var(--mute)}
+.bar2 nav{display:flex;flex-wrap:wrap;gap:4px 14px;margin-right:auto}
+.bar2 nav a{text-decoration:none;color:var(--ink);font-size:14px}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--ink)}
+.seg button{font:13px "Courier Prime",monospace;background:none;color:var(--ink);border:0;padding:0 11px;min-height:40px;cursor:pointer;transition:background .25s,color .25s}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seg button:focus-visible{outline:2px solid var(--ink);outline-offset:-3px}
+.dk::before{content:"";display:inline-block;width:14px;border-top:1.5px dashed var(--ink);margin-right:6px;vertical-align:3px}
+</style>
+<div class="bar2"><div class="wrap mono">
+  <nav id="nav"></nav>
+  <span class="seg" role="group" aria-label="Time range" id="rng"></span>
+  <span class="seg"><button id="ob2" aria-pressed="false">Outlook</button></span><span class="dk" id="ok" hidden>outlook</span>
+</div></div>
+
+<style>
+.sec{padding-top:clamp(36px,5vw,64px);padding-bottom:8px}
+.sec>header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 24px;border-bottom:1px solid var(--ink);padding-bottom:8px}
+.sec h2{font-weight:300;font-size:clamp(28px,3.4vw,40px);margin:0;line-height:1.1}
+.sec .k{font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:44px 40px;margin-top:28px}
+.card .ch{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.card h3{font-weight:400;font-size:20px;margin:0;line-height:1.15}
+.card .sub{margin:3px 0 0;font:12px/1.35 "Courier Prime",monospace;color:var(--mute)}
+.val{text-align:right;white-space:nowrap}
+.val b{display:block;font-size:clamp(26px,2.6vw,34px);line-height:1;font-weight:400}
+.val span{font-size:12px;color:var(--mute)}
+.card .fig{position:relative;height:190px;margin:10px 0 4px;touch-action:pan-y}
+.card svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;cursor:crosshair}
+.chg{font:12px/1.4 "Courier Prime",monospace;margin:4px 0 0;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px}
+.chg i{color:var(--mute);font-style:normal}
+.ln{fill:none;stroke:var(--ink);stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.gh{fill:none;stroke:var(--rule);stroke-width:1.2}
+.pj{fill:none;stroke:var(--ink);stroke-width:1.6;stroke-dasharray:4 4}
+.rf{stroke:var(--mute);stroke-dasharray:2 4;stroke-width:1}
+.br{fill:var(--ink);transition:opacity .25s;opacity:.12}.br.on{opacity:1}.br.neg{fill:var(--bg);stroke:var(--ink);stroke-width:1}.br.neg:not(.on){opacity:.25}
+.hl{stroke:var(--ink);stroke-width:1;opacity:.3}
+@media(max-width:1100px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main class="wrap" id="secs"></main>
+
+<style>
+.fedg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(28px,4vw,56px);margin-top:28px}
+.steps{position:relative;height:300px}
+.steps svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.ev{display:grid;grid-template-columns:4.4em 6em minmax(0,1fr);gap:10px;padding:7px 0;border-bottom:1px solid var(--rule);font-size:13px;align-items:baseline}
+.ev p{margin:0;color:var(--mute);font-size:15px}.ev.now{background:var(--wash)}
+.scx{font-size:17px;margin:14px 0 0;min-height:4.6em;transition:opacity .35s}
+@media(max-width:860px){.fedg{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="wrap sec" id="fed">
+  <header><h2>The Fed</h2><span class="k mono" id="fedk"></span></header>
+  <div class="fedg">
+    <div><div class="steps"><svg id="fs" aria-label="Fed decisions in 2026 and our projected path"></svg></div><div id="ev"></div></div>
+    <div>
+      <h3 style="font-weight:400;font-size:24px;margin:0 0 10px">If the Fed on Wednesday…</h3>
+      <span class="seg" role="group" aria-label="Fed scenario"><button data-s="hold" aria-pressed="false">Holds</button><button data-s="h25" aria-pressed="true">+25 bp</button><button data-s="h50" aria-pressed="false">+50 bp</button></span>
+      <div class="scroll" style="margin-top:14px"><table><thead><tr><th>Rate</th><th>Today</th><th>After</th><th>Change</th></tr></thead><tbody id="scT"></tbody></table></div>
+      <p class="scx" id="scX"></p>
+      <p class="note">Rule-of-thumb estimates of the first few weeks, not forecasts. Prime = fed funds upper bound + 3 pt (Fed H.15).</p>
+    </div>
+  </div>
+</section>
+
+<style>
+.app{padding-top:48px;padding-bottom:40px}
+details{border-top:1px solid var(--ink);padding:12px 0}
+summary{cursor:pointer;font-size:18px;min-height:32px}
+.math{font:13px/1.7 "Courier Prime",monospace;background:var(--wash);padding:16px;overflow-x:auto;white-space:pre}
+.src-l{font-size:15px;padding-left:1.1em;columns:2 320px}
+footer{border-top:1px solid var(--rule);padding:22px 0 50px;font:12px "Courier Prime",monospace;color:var(--mute)}
+</style>
+<section class="wrap app">
+  <details><summary>How the scores are calculated</summary><div class="math" id="math"></div></details>
+  <details><summary>Sources, series IDs &amp; data notes</summary><ul class="src-l" id="srcs"></ul>
+    <p class="note">Every chart is drawn from the official series named on it, downloaded from FRED (Federal Reserve Bank of St. Louis) on Dec 6, 2026. Growth rates (year-over-year, monthly change) are computed from the published levels. Daily and weekly series are shown as monthly averages beyond one year. October 2025 is missing for BLS household and price series because data were not collected during the government shutdown; the 12-month CPI change for October 2026 is therefore not published. Series marked (private) are not government data but are standard Fed inputs. ISM Manufacturing PMI (55.4, Nov) is from ismworld.org.</p>
+  </details>
+</section>
+<footer class="wrap">MacroView · built Dec 6, 2026 · Data: FRED, BLS, BEA, Federal Reserve Board, Census, Treasury, DOL, FHFA, EIA</footer>
+
+<script>
+{
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const cl=(x,a=0,b=100)=>Math.max(a,Math.min(b,x));
+const MO=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const dt=(t,k)=>{const d=new Date(t);return k==='q'?'Q'+(Math.floor(d.getUTCMonth()/3)+1)+' '+d.getUTCFullYear():k==='d'?MO[d.getUTCMonth()]+' '+d.getUTCDate()+', '+d.getUTCFullYear():MO[d.getUTCMonth()]+' '+d.getUTCFullYear()};
+const dts=(t,k,span)=>{const d=new Date(t);if(span>4*365*864e5)return String(d.getUTCFullYear());if(k==='q')return 'Q'+(Math.floor(d.getUTCMonth()/3)+1)+' ’'+String(d.getUTCFullYear()).slice(2);if(k==='d'&&span<120*864e5)return MO[d.getUTCMonth()]+' '+d.getUTCDate();return MO[d.getUTCMonth()]+' ’'+String(d.getUTCFullYear()).slice(2)};
+
+/* sections and indicators: id = FRED series */
+const SEC=[['infl','Inflation'],['expt','Inflation expectations'],['jobs','Job market'],['grow','Growth & production'],['cons','Consumer'],['hous','Housing'],['fin','Rates & financial conditions']];
+const SHORT={infl:'Inflation',expt:'Expectations',jobs:'Job market',grow:'Growth',cons:'Consumer',hous:'Housing',fin:'Rates & credit'};
+const M=[
+ ['PCEPI','infl','PCE inflation','% y/y · BEA','%',1,'down',{ref:2,refL:'2% target',pr:[3.0,2.4],sep:2.3}],
+ ['PCEPILFE','infl','Core PCE','ex food & energy, % y/y · BEA','%',1,'down',{ref:2,refL:'2% target',pr:[3.0,2.6],sep:2.5}],
+ ['CPIAUCSL','infl','CPI','% y/y · BLS','%',1,'down',{ref:2,pr:[3.1,2.6]}],
+ ['CPILFESL','infl','Core CPI','ex food & energy, % y/y · BLS','%',1,'down',{ref:2,pr:[2.7,2.5]}],
+ ['CUSR0000SASL2RS','infl','Services ex-shelter CPI','"supercore", % y/y · BLS','%',1,'down',{pr:[3.0,2.7]}],
+ ['PPIFIS','infl','Producer prices','PPI final demand, % y/y · BLS','%',1,'down',{}],
+ ['ECIALLCIV','infl','Employment cost index','% y/y, quarterly · BLS','%',1,'down',{}],
+ ['DCOILWTICO','infl','WTI crude oil','$ per barrel · EIA','$',1,'down',{pr:[80,75]}],
+ ['MICH','expt','1-yr inflation expectations','median household, % · U. Michigan (private)','%',1,'down',{ref:2,pr:[4.0,3.4]}],
+ ['T5YIE','expt','5-yr breakeven inflation','market-implied, % · Treasury/FRB St. Louis','%',2,'down',{ref:2,pr:[2.2,2.2]}],
+ ['T5YIFR','expt','5y5y forward inflation','long-run anchor, % · FRB St. Louis','%',2,'down',{ref:2}],
+ ['UNRATE','jobs','Unemployment rate','% of labor force · BLS','%',1,'down',{pr:[4.2,4.2],sep:4.1}],
+ ['PAYEMS','jobs','Nonfarm payrolls','monthly change, thousands · BLS','k',0,'up',{kind:'bar',sign:1,ref:0,pr:[40,60]}],
+ ['U6RATE','jobs','U-6 underemployment','incl. part-time for economic reasons · BLS','%',1,'down',{}],
+ ['CIVPART','jobs','Labor force participation','% of population 16+ · BLS','%',1,'up',{}],
+ ['LNS12300060','jobs','Prime-age employment','25–54 employed, % · BLS','%',1,'up',{}],
+ ['JTSJOL','jobs','Job openings','millions · BLS JOLTS','M',2,'up',{}],
+ ['JTSQUR','jobs','Quits rate','% of employment · BLS JOLTS','%',1,'up',{}],
+ ['ICSA','jobs','Initial jobless claims','weekly, thousands · Dept. of Labor','k',0,'down',{pr:[215,220]}],
+ ['CCSA','jobs','Continuing claims','weekly, thousands · Dept. of Labor','k',0,'down',{}],
+ ['SAHMREALTIME','jobs','Sahm rule indicator','recession signal at 0.50 · FRED','pt',2,'down',{ref:.5,refL:'0.50 recession signal'}],
+ ['CES0500000003','jobs','Wage growth','avg hourly earnings, % y/y · BLS','%',1,'up',{pr:[3.1,3.2]}],
+ ['A191RL1Q225SBEA','grow','Real GDP','quarterly, % annualized · BEA','%',1,'up',{kind:'bar',ref:2,refL:'~2% trend',pr:[2.0,2.3],sep:2.4}],
+ ['GDPNOW','grow','GDPNow (current quarter)','real-time estimate, % · Atlanta Fed','%',1,'up',{kind:'bar',ref:2}],
+ ['INDPRO','grow','Industrial production','% y/y · Federal Reserve G.17','%',1,'up',{ref:0,pr:[1.2,1.5]}],
+ ['TCU','grow','Capacity utilization','% of capacity · Federal Reserve G.17','%',1,'up',{}],
+ ['RSAFS','cons','Retail sales','% y/y, nominal · Census','%',1,'up',{pr:[4.5,4.0]}],
+ ['PCEC96','cons','Real consumer spending','% y/y · BEA','%',1,'up',{}],
+ ['DSPIC96','cons','Real disposable income','% y/y · BEA','%',1,'up',{}],
+ ['PSAVERT','cons','Personal saving rate','% of disposable income · BEA','%',1,null,{}],
+ ['UMCSENT','cons','Consumer sentiment','index · U. Michigan (private)','',1,'up',{pr:[53,58]}],
+ ['HOUST','hous','Housing starts','annual rate, millions · Census','M',2,'up',{sc:.001,pr:[1.30,1.34]}],
+ ['PERMIT','hous','Building permits','annual rate, millions · Census','M',2,'up',{sc:.001}],
+ ['MORTGAGE30US','hous','30-yr mortgage rate','% · Freddie Mac PMMS','%',2,'down',{pr:[7.0,6.7]}],
+ ['HPIPONM226S','hous','House prices','% y/y · FHFA','%',1,null,{pr:[2.0,2.0]}],
+ ['DFEDTARU','fin','Fed funds rate','upper bound of target · Federal Reserve','%',2,null,{kind:'step',pr:[4.25,4.25],sep:4.1}],
+ ['DGS2','fin','2-yr Treasury yield','% · U.S. Treasury','%',2,null,{pr:[4.4,4.25]}],
+ ['DGS10','fin','10-yr Treasury yield','% · U.S. Treasury','%',2,'down',{pr:[4.85,4.6]}],
+ ['T10Y2Y','fin','Yield curve (10y − 2y)','pt; below 0 = inverted · Treasury','pt',2,'up',{ref:0,pr:[.45,.35]}],
+ ['BAMLH0A0HYM2','fin','High-yield credit spread','pt over Treasuries · ICE BofA (private)','pt',2,'down',{}],
+ ['NFCI','fin','Financial conditions','below 0 = looser than average · Chicago Fed','',2,'down',{ref:0}],
+ ['DTWEXBGS','fin','Trade-weighted dollar','broad index · Federal Reserve H.10','',1,null,{}],
+ ['SP500','fin','S&P 500','index level · S&P Dow Jones (private)','',0,'up',{pct:1}],
+ ['M2SL','fin','M2 money supply','% y/y · Federal Reserve H.6','%',1,null,{}],
+ ['DRTSCILM','fin','Banks tightening loan standards','net % (C&I) · Fed SLOOS','%',1,'down',{ref:0}]
+].map(([id,sec,name,sub,u,dp,good,o])=>({id,sec,name,sub,u,dp,good,...o}));
+
+let D={},R='1Y',OUT=false;
+const RANGES=[['1M',31],['3M',92],['6M',183],['YTD',0],['1Y',366],['5Y',1827],['10Y',3653],['MAX',1e9]];
+const PJ=[Date.UTC(2027,5,1),Date.UTC(2027,11,1)];
+
+function parse(txt){
+  for(const l of txt.trim().split('\n')){const [id,a,b,c]=l.split('|');
+    if(id.endsWith('_r')){const k=id.slice(0,-2);let t=Date.parse(a+'T00:00:00Z');const r=[];c.split(',').forEach((v,i)=>{if(i)t+=parseInt(b[i-1],36)*864e5;if(v!=='')r.push({t,v:+v,k:'d'})});(D[k]=D[k]||{}).r=r}
+    else{const [y,mo]=a.split('-').map(Number),q=b==='q',m=[];c.split(',').forEach((v,i)=>{if(v!=='')m.push({t:Date.UTC(y,mo-1+(q?3*i:i),1),v:+v,k:q?'q':'m'})});(D[id]=D[id]||{}).m=m;D[id].q=q}}
+}
+const latest=id=>(D[id].r||D[id].m).at(-1);
+const sc=c=>c.sc||1;
+const fmt=(c,v)=>{v*=sc(c);const s=(c.sign&&v>0?'+':'')+(c.u==='$'?'$':'')+v.toFixed(c.dp);return s+(c.u==='$'||c.u==='pt'?'':c.u)};
+
+/* standardized score per indicator */
+function zscore(c){
+  const h=D[c.id].m.filter(p=>!(p.t>=Date.UTC(2020,2,1)&&p.t<Date.UTC(2022,0,1))).map(p=>p.v);
+  const mu=h.reduce((a,b)=>a+b,0)/h.length,sd=Math.sqrt(h.reduce((a,b)=>a+(b-mu)**2,0)/h.length)||1;
+  const z=(latest(c.id).v-mu)/sd;c.z=z;c.mu=mu;c.sd=sd;
+  c.s=c.good?cl(50+20*(c.good==='up'?z:-z)):null;
+}
+
+function pick(c){
+  const S=D[c.id],short=['1M','3M','6M','YTD','1Y'].includes(R);
+  const arr=S.r&&short?S.r:S.m,last=arr.at(-1).t;
+  const days=RANGES.find(r=>r[0]===R)[1];
+  const start=R==='YTD'?Date.UTC(new Date(last).getUTCFullYear(),0,1):last-days*864e5;
+  let p=arr.filter(q=>q.t>=start);if(p.length<3)p=S.m.slice(-3);
+  return p;
+}
+
+/* cards */
+function buildSections(){
+  document.getElementById('secs').innerHTML=SEC.map(([k,n])=>{const cs=M.filter(c=>c.sec===k);const s=secScore(k);
+    return `<section class="sec" id="${k}"><header><h2>${esc(n)}</h2><span class="k mono">${s==null?'':`health ${s}/100 · ${word(s)}`}</span></header><div class="grid">${cs.map(c=>`<article class="card" id="c-${c.id}">
+     <div class="ch"><div><h3>${esc(c.name)}</h3><p class="sub">${esc(c.sub)}</p></div>
+     <div class="val"><b class="num" id="v-${c.id}">${fmt(c,latest(c.id).v)}</b><span class="mono" id="w-${c.id}">${dt(latest(c.id).t,latest(c.id).k)}</span></div></div>
+     <div class="fig"><svg id="s-${c.id}" role="img" aria-label="${esc(c.name)} chart"></svg></div>
+     <p class="chg"><span id="d-${c.id}"></span><i>${c.s==null?'not scored':`z ${c.z>=0?'+':'−'}${Math.abs(c.z).toFixed(1)} · score ${Math.round(c.s)}`}</i></p></article>`).join('')}</div></section>`}).join('');
+  document.getElementById('nav').innerHTML=SEC.map(([k,n])=>`<a href="#${k}">${esc(SHORT[k])}</a>`).join('')+'<a href="#fed">Fed</a>';
+}
+const secScore=k=>{const v=M.filter(c=>c.sec===k&&c.s!=null).map(c=>c.s);return v.length?Math.round(v.reduce((a,b)=>a+b,0)/v.length):null};
+const word=s=>s>=65?'strong':s>=55?'healthy':s>=45?'normal':s>=35?'soft':'weak';
+
+function draw(c){
+  const s=document.getElementById('s-'+c.id);if(!s)return;const W=s.clientWidth,H=s.clientHeight;if(!W)return;
+  const p=pick(c),n=p.length,pr=OUT&&c.pr?c.pr.map((v,i)=>({t:PJ[i],v,k:'m',pj:1})):[];
+  const all=[...p,...pr],pl=2,rr=W<420?34:44,pt=12,pb=22;
+  let lo=Math.min(...all.map(q=>q.v),c.ref??Infinity),hi=Math.max(...all.map(q=>q.v),c.ref??-Infinity);
+  if(c.kind==='bar'){lo=Math.min(0,lo);hi=Math.max(0,hi)}
+  const pad=(hi-lo)*.12||Math.abs(hi)*.05||.5;if(!(c.kind==='bar'&&lo===0))lo-=pad;hi+=pad;
+  const t0=p[0].t,t1=(pr.length?pr.at(-1).t:p.at(-1).t),span=t1-t0||1;
+  const bw=c.kind==='bar'?Math.max(1,Math.min(26,(W-pl-rr)/(n+(pr.length?6:0))*.62)):0;
+  const x=t=>pl+bw/2+(t-t0)/span*(W-pl-rr-bw),y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb);
+  const f=v=>{v*=sc(c);return Math.abs(v)>=1000?Math.round(v).toLocaleString('en-US'):v.toFixed(c.dp)};
+  let g='';
+  if(c.ref!=null&&c.ref>=lo&&c.ref<=hi)g+=`<line class="rf" x1="${pl}" x2="${W-rr}" y1="${y(c.ref)}" y2="${y(c.ref)}"/>`+(c.refL?`<text class="tk" x="${pl}" y="${y(c.ref)-4}">${esc(c.refL)}</text>`:'');
+  g+=`<text class="tk" x="${W}" y="${pt+4}" text-anchor="end">${f(hi)}</text><text class="tk" x="${W}" y="${H-pb}" text-anchor="end">${f(lo)}</text>`;
+  const L=[t0,t0+span/2,t1];
+  g+=L.map((t,i)=>`<text class="tk" x="${i===0?pl:i===2?W-rr:x(t)}" y="${H-5}" text-anchor="${i===0?'start':i===2?'end':'middle'}">${dts(t,p[0].k,span)}</text>`).join('');
+  if(c.kind==='bar'){
+    const z=y(0);g+=p.map(q=>`<rect class="br${q.v<0?' neg':''}" x="${x(q.t)-bw/2}" y="${Math.min(y(q.v),z)}" width="${bw}" height="${Math.max(1,Math.abs(y(q.v)-z))}"/>`).join('');
+    g+=pr.map(q=>`<rect x="${x(q.t)-bw/2}" y="${Math.min(y(q.v),z)}" width="${bw}" height="${Math.max(1,Math.abs(y(q.v)-z))}" fill="none" stroke="currentColor" stroke-dasharray="3 3"/>`).join('');
+  }else{
+    let d='';p.forEach((q,i)=>{d+=i===0?`M${x(q.t)},${y(q.v)}`:c.kind==='step'?`H${x(q.t)}V${y(q.v)}`:`L${x(q.t)},${y(q.v)}`});
+    if(c.kind==='step')d+=`H${x(p.at(-1).t)}`;
+    g=`<defs><linearGradient id="g-${c.id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".12"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient><clipPath id="k-${c.id}"><rect class="clip" x="-4" y="-20" height="${H+40}" width="0"/></clipPath></defs>`+g+
+      `<path class="gh" d="${d}"/><g clip-path="url(#k-${c.id})"><path fill="url(#g-${c.id})" d="${d}V${H-pb}H${x(t0)}Z"/><path class="ln" d="${d}"/></g>`;
+  }
+  if(pr.length){const a=p.at(-1);let d=`M${x(a.t)},${y(a.v)}`+pr.map(q=>c.kind==='step'?`H${x(q.t)}V${y(q.v)}`:`L${x(q.t)},${y(q.v)}`).join('');
+    if(c.kind!=='bar')g+=`<path class="pj" d="${d}"/>`;g+=pr.map(q=>`<circle cx="${x(q.t)}" cy="${y(q.v)}" r="3" fill="var(--bg)" stroke="currentColor" stroke-width="1.4"/>`).join('')}
+  g+=`<line class="hl" y1="${pt}" y2="${H-pb}" visibility="hidden"/><circle class="hd" r="4" fill="currentColor"/>`;
+  s.style.color='var(--ink)';s.innerHTML=g;
+  c.g={x,y,p,all,s,clip:s.querySelector('.clip'),bars:[...s.querySelectorAll('.br')],hd:s.querySelector('.hd')};
+  const a=p[0].v,b=p.at(-1).v,dd=c.pct?(b/a-1)*100:(b-a)*sc(c);
+  document.getElementById('d-'+c.id).textContent=`${dd>0?'▲':dd<0?'▼':'—'} ${Math.abs(dd).toFixed(c.pct?1:c.dp)}${c.pct?'%':c.u==='%'?' pt':c.u==='$'?'':c.u==='pt'?' pt':c.u} over ${R==='MAX'?'all data':R}`;
+  c.last=-1;prog(c,c.pr0??0,true);
+}
+function prog(c,q,force){
+  const G=c.g;if(!G||c.hov)return;c.pr0=q;const n=G.p.length;
+  const f=q*(n-1),i=Math.floor(f),t=f-i,j=Math.min(i+1,n-1),A=G.p[i],B=G.p[j];
+  const val=A.v+(B.v-A.v)*t,tx=A.t+(B.t-A.t)*t,idx=Math.round(f);
+  if(G.clip){G.clip.setAttribute('width',G.x(tx)+6);G.hd.setAttribute('cx',G.x(tx));G.hd.setAttribute('cy',G.y(c.kind==='step'?A.v:val));G.hd.setAttribute('visibility','visible')}
+  else{G.hd.setAttribute('visibility','hidden');G.bars.forEach((b,k)=>b.classList.toggle('on',k<=f+.001))}
+  document.getElementById('v-'+c.id).textContent=fmt(c,c.kind?G.p[idx].v:val);
+  if(idx!==c.last||force){c.last=idx;document.getElementById('w-'+c.id).textContent=dt(G.p[idx].t,G.p[idx].k)}
+}
+function hover(c,e){
+  const G=c.g;if(!G)return;c.hov=1;const r=G.s.getBoundingClientRect(),px=e.clientX-r.left;
+  let best=G.all[0],b=1e9;for(const q of G.all){const d=Math.abs(G.x(q.t)-px);if(d<b){b=d;best=q}}
+  if(G.clip)G.clip.setAttribute('width',r.width+10);G.bars.forEach(b=>b.classList.add('on'));
+  const hl=G.s.querySelector('.hl');hl.setAttribute('x1',G.x(best.t));hl.setAttribute('x2',G.x(best.t));hl.setAttribute('visibility','visible');
+  G.hd.setAttribute('cx',G.x(best.t));G.hd.setAttribute('cy',G.y(best.v));G.hd.setAttribute('visibility','visible');
+  document.getElementById('v-'+c.id).textContent=fmt(c,best.v);
+  document.getElementById('w-'+c.id).textContent=dt(best.t,best.k)+(best.pj?' · outlook':'');
+}
+function leave(c){c.hov=0;if(c.g)c.g.s.querySelector('.hl').setAttribute('visibility','hidden');prog(c,c.pr0,true)}
+
+/* sticky story */
+let SG=null;const sv=document.getElementById('sv');
+function drawStory(){
+  const W=sv.clientWidth,H=sv.clientHeight;if(!W||!D.PCEPI)return;
+  const P=D.PCEPI.m.slice(-13),C=D.PCEPILFE.m.slice(-13),F=P.map(q=>(D.DFEDTARU.m.find(z=>z.t===q.t)||{v:NaN}).v);
+  const n=P.length,pl=4,pr=W<600?76:110,pt=24,pb=28,lo=1.5,hi=4.5;
+  const x=i=>pl+i*(W-pl-pr)/(n-1),y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb);
+  const path=(a,st)=>a.map((v,i)=>i===0?`M${x(i)},${y(v)}`:st?`H${x(i)}V${y(v)}`:`L${x(i)},${y(v)}`).join('');
+  const pv=P.map(q=>q.v),cv=C.map(q=>q.v);
+  const ni=m=>P.findIndex(q=>new Date(q.t).getUTCFullYear()===2026&&new Date(q.t).getUTCMonth()===m);
+  const NOTES=[[ni(2),'Oil spikes: WTI tops $100'],[ni(8),'First hike since 2023'],[n-1,'Core PCE 3.3%, 3-yr high']].filter(a=>a[0]>=0);
+  let g=`<defs><clipPath id="kst"><rect id="kr" x="0" y="0" height="${H}" width="0"/></clipPath></defs>`;
+  [2,3,4].forEach(q=>g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(q)}" y2="${y(q)}" stroke="var(--rule)"/><text class="tk" x="${W}" y="${y(q)+4}" text-anchor="end">${q}%</text>`);
+  g+=`<line class="rf" x1="${pl}" x2="${W-pr}" y1="${y(2)}" y2="${y(2)}"/><text class="tk" x="${pl}" y="${y(2)-6}">2% target</text>`;
+  g+=[0,6,n-1].map(i=>`<text class="tk" x="${x(i)}" y="${H-6}" text-anchor="${i?i===n-1?'end':'middle':'start'}">${dts(P[i].t,'m',1)}</text>`).join('');
+  g+=`<path class="gh" d="${path(pv)}"/><path class="gh" d="${path(cv)}"/><path class="gh" d="${path(F,1)}"/>`;
+  g+=`<g clip-path="url(#kst)"><path class="ln" style="stroke-width:3" d="${path(pv)}"/><path class="ln" style="stroke-dasharray:6 5" d="${path(cv)}"/><path class="ln" style="stroke:var(--mute);stroke-width:2.5" d="${path(F,1)}"/></g>`;
+  g+=NOTES.map(([i,t],q)=>`<g class="ann" data-i="${i}" opacity="0" style="transition:opacity .5s"><line x1="${x(i)}" x2="${x(i)}" y1="${pt}" y2="${H-pb}" stroke="currentColor" stroke-width=".7" stroke-dasharray="1 3"/><text x="${x(i)-6}" y="${pt+10+q*16}" text-anchor="end" font-size="12" font-family="Courier Prime,monospace" fill="currentColor">${esc(t)}</text></g>`).join('');
+  g+=['PCE','core','fed funds'].map((t,q)=>`<text class="tk" id="lb${q}" style="fill:var(--ink)">${t}</text>`).join('');
+  g+=`<circle id="d0" r="5" fill="currentColor"/><circle id="d1" r="4" fill="var(--bg)" stroke="currentColor" stroke-width="2"/><circle id="d2" r="4" fill="var(--mute)"/>`;
+  sv.style.color='var(--ink)';sv.innerHTML=g;SG={x,y,n,P,pv,cv,F};storyP(SG.q??0);
+}
+function storyP(q){
+  if(!SG)return;SG.q=q;const f=q*(SG.n-1),i=Math.floor(f),t=f-i,j=Math.min(i+1,SG.n-1),px=SG.x(0)+(SG.x(SG.n-1)-SG.x(0))*q;
+  document.getElementById('kr').setAttribute('width',px+4);
+  const L=a=>a[i]+(a[j]-a[i])*t,v=[L(SG.pv),L(SG.cv),SG.F[i]];
+  v.forEach((z,k)=>{const d=document.getElementById('d'+k);d.setAttribute('cx',px);d.setAttribute('cy',SG.y(z));const lb=document.getElementById('lb'+k);lb.setAttribute('x',px+10);lb.setAttribute('y',SG.y(z)+(k===1?14:k===0?-6:4))});
+  sv.querySelectorAll('.ann').forEach(a=>a.setAttribute('opacity',f>=+a.dataset.i-.05?1:0));
+  const idx=Math.round(f);
+  document.getElementById('r-d').textContent=dt(SG.P[idx].t,'m');
+  document.getElementById('r-p').textContent=v[0].toFixed(1)+'%';
+  document.getElementById('r-c').textContent=v[1].toFixed(1)+'%';
+  document.getElementById('r-f').textContent=v[2].toFixed(2)+'%';
+  const rr=v[2]-v[1];document.getElementById('r-r').textContent=(rr>=0?'+':'−')+Math.abs(rr).toFixed(2);
+  document.getElementById('pg').style.width=q*100+'%';
+}
+
+/* scroll driver: bottom of page completes everything */
+const story=document.getElementById('story');
+function tick(){
+  const vh=innerHeight,atBottom=scrollY+vh>=document.documentElement.scrollHeight-6;
+  if(reduce){storyP(1);M.forEach(c=>prog(c,1));return}
+  const r=story.getBoundingClientRect();storyP(cl(-r.top/(r.height-vh)*1.08,0,1));
+  for(const c of M){const s=document.getElementById('s-'+c.id);if(!s||!c.g)continue;const b=s.getBoundingClientRect();
+    if(atBottom||b.bottom<0){if(c.pr0!==1)prog(c,1);continue}
+    if(b.top>vh+100)continue;
+    prog(c,cl((vh*.95-b.top)/(vh*.55),0,1))}
+}
+let raf=0;addEventListener('scroll',()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;tick()})},{passive:true});addEventListener('resize',tick);
+
+function setRange(k){R=k;document.querySelectorAll('#rng button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.r===k));M.forEach(draw);tick()}
+function setOut(on){OUT=on;['ob','ob2'].forEach(id=>document.getElementById(id).setAttribute('aria-pressed',on));
+  document.getElementById('ob').textContent=on?'Hide 6–12 month outlook':'Show 6–12 month outlook after the hike';
+  document.getElementById('outl').classList.toggle('open',on);document.getElementById('ok').hidden=!on;
+  if(on&&['1M','3M','6M','YTD'].includes(R))setRange('1Y');else{M.forEach(draw);tick()}}
+
+/* the dial and pillars (formula unchanged) */
+function scoreBlock(){
+  const L=id=>latest(id).v,cpiY=D.CPIAUCSL.m.at(-1).v;
+  const nfp3=D.PAYEMS.m.slice(-3).reduce((a,b)=>a+b.v,0)/3,ISM=55.4;
+  const pill=[
+   {n:'Growth',w:.25,why:`GDP ${L('A191RL1Q225SBEA')}% · ISM ${ISM}`,parts:[['GDP',`50 + (${L('A191RL1Q225SBEA')} - 2) x 15`,50+(L('A191RL1Q225SBEA')-2)*15],['ISM PMI',`50 + (${ISM} - 50) x 6`,50+(ISM-50)*6]]},
+   {n:'Labor',w:.30,why:`${L('UNRATE').toFixed(1)}% jobless · payrolls ${nfp3.toFixed(0)}k/mo`,parts:[['Unemployment',`100 - (${L('UNRATE')} - 3.5) x 40`,100-(L('UNRATE')-3.5)*40],['Payrolls 3-mo',`50 + (${nfp3.toFixed(0)}k - 100k) x 0.4`,50+(nfp3-100)*.4],['Real wages',`50 + (${L('CES0500000003')} - ${cpiY} CPI) x 20`,50+(L('CES0500000003')-cpiY)*20]]},
+   {n:'Inflation',w:.30,why:`PCE ${L('PCEPI')}% · core ${L('PCEPILFE')}% · target 2%`,parts:[['Headline PCE',`100 - (${L('PCEPI')} - 2) x 40`,100-(L('PCEPI')-2)*40],['Core PCE',`100 - (${L('PCEPILFE')} - 2) x 40`,100-(L('PCEPILFE')-2)*40]]},
+   {n:'Credit',w:.15,why:`10-yr ${L('DGS10')}% · mortgage ${L('MORTGAGE30US')}%`,parts:[['10-yr yield',`100 - (${L('DGS10')} - 3.5) x 35`,100-(L('DGS10')-3.5)*35],['Mortgage',`100 - (${L('MORTGAGE30US')} - 5.5) x 30`,100-(L('MORTGAGE30US')-5.5)*30]]}];
+  pill.forEach(p=>{p.parts.forEach(q=>q[2]=cl(q[2]));p.s=p.parts.reduce((a,q)=>a+q[2],0)/p.parts.length});
+  const score=Math.round(pill.reduce((a,p)=>a+p.s*p.w,0)),band=score>=70?'healthy':score>=55?'steady':score>=40?'mixed':'strained';
+  document.getElementById('pillars').innerHTML=pill.map(p=>`<div class="pillar"><div>${p.n}<small>${esc(p.why)}</small></div><div class="bar"><i data-w="${p.s.toFixed(0)}"></i></div><div class="n num">${p.s.toFixed(0)}</div></div>`).join('');
+  document.getElementById('scoreL').textContent=`of 100 · ${band}`;
+  const secs=SEC.map(([k,n])=>`  ${n.padEnd(30)} ${String(secScore(k)).padStart(3)}`).join('\n');
+  document.getElementById('math').textContent='OVERALL SCORE (dial)\n'+pill.map(p=>`${p.n.toUpperCase()} (weight ${p.w*100}%) = ${p.s.toFixed(1)}\n`+p.parts.map(q=>`  ${q[0].padEnd(14)} ${q[1].padEnd(34)} = ${q[2].toFixed(1)}`).join('\n')).join('\n\n')+
+   `\n\nSCORE = ${pill.map(p=>`${p.w} x ${p.s.toFixed(1)}`).join(' + ')} = ${score}\nEach input clipped to 0-100.  Bands: 70+ healthy, 55-69 steady, 40-54 mixed, <40 strained\n\n`+
+   `SECTOR SCORES (standardized)\n  z = (latest - mean since 2006) / std dev     (Mar 2020 - Dec 2021 excluded)\n  indicator score = 50 + 20 x z   (sign flipped where lower is healthier), clipped 0-100\n  sector score = average of its scored indicators\n\n${secs}`;
+  const dial=document.getElementById('dial'),cx=200,cy=210,r=170,a=t=>Math.PI*(1-t);let t='';
+  for(let i=0;i<=50;i++){const q=a(i/50),r1=i%5?r+8:r+16;t+=`<line x1="${cx+Math.cos(q)*(r+3)}" y1="${cy-Math.sin(q)*(r+3)}" x2="${cx+Math.cos(q)*r1}" y2="${cy-Math.sin(q)*r1}" stroke="currentColor" stroke-width="${i%5?.6:1.2}" opacity="${i%5?.35:.8}"/>`}
+  [0,40,55,70,100].forEach(v=>{const q=a(v/100);t+=`<text class="tk" x="${cx+Math.cos(q)*(r+32)}" y="${cy-Math.sin(q)*(r+32)+4}" text-anchor="middle">${v}</text>`});
+  const arc=`M${cx-r},${cy} A${r},${r} 0 0 1 ${cx+r},${cy}`;
+  dial.innerHTML=t+`<path d="${arc}" fill="none" stroke="var(--rule)" stroke-width="2"/><path id="arcF" d="${arc}" fill="none" stroke="currentColor" stroke-width="3" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" style="transition:stroke-dashoffset 2s cubic-bezier(.2,.7,.1,1)"/>`;dial.style.color='var(--ink)';
+  setTimeout(()=>{document.getElementById('arcF').style.strokeDashoffset=100-score;document.querySelectorAll('.pillar i').forEach(i=>i.style.width=i.dataset.w+'%');
+    const el=document.getElementById('scoreN');if(reduce){el.textContent=score;return}
+    const t0=performance.now(),st=tt=>{const k=Math.min(1,(tt-t0)/1800);el.textContent=Math.round(score*(1-Math.pow(1-k,3)));if(k<1)requestAnimationFrame(st)};requestAnimationFrame(st)},250);
+}
+
+/* the call: reasons from live data */
+function callBlock(){
+  const L=id=>latest(id).v,g=(id)=>fmt(M.find(c=>c.id===id),L(id));
+  const W=[['Core inflation',`Core PCE ${g('PCEPILFE')} y/y in Oct, up from 3.0% in August and the highest in three years. Services ex-shelter CPI is running ${g('CUSR0000SASL2RS')}.`],
+   ['Hot demand',`Real GDP grew ${g('A191RL1Q225SBEA')} annualized in Q3; the Atlanta Fed's GDPNow tracks ${g('GDPNOW')} for Q4. Retail sales are up ${g('RSAFS')} y/y.`],
+   ['Expectations',`Households expect ${g('MICH')} inflation over the next year (U. Michigan), well above the Fed's 2% goal.`],
+   ['Why not 50',`Payrolls fell ${Math.abs(L('PAYEMS'))}k in Nov, the 10-yr yield (${g('DGS10')}) has already tightened conditions, and long-run expectations (5y5y ${g('T5YIFR')}) remain anchored.`],
+   ['Why pause after',`The September dot plot puts the policy rate at a 4.1% midpoint at the end of both 2026 and 2027, so December's hike would be the last one penciled in.`]];
+  document.getElementById('why').innerHTML=W.map(w=>`<li><b>${w[0]}</b><span>${esc(w[1])}</span></li>`).join('');
+  document.getElementById('oT').innerHTML=M.filter(c=>c.pr).map(c=>`<tr><td>${esc(c.name)}</td><td>${fmt(c,L(c.id))}</td><td>${fmt(c,c.pr[0])}</td><td>${fmt(c,c.pr[1])}</td><td>${c.sep!=null?c.sep.toFixed(1)+'%':'—'}</td></tr>`).join('');
+}
+
+function tiles(){
+  document.getElementById('tiles').innerHTML=SEC.map(([k,n])=>{const s=secScore(k);return `<a class="tile" href="#${k}"><span class="n">${esc(SHORT[k])}</span><b class="num" data-s="${s}">0</b><span class="bar"><i data-w="${s}"></i></span><small>${word(s)} · ${M.filter(c=>c.sec===k&&c.s!=null).length} indicators</small></a>`}).join('');
+  new IntersectionObserver((es,o)=>{if(!es[0].isIntersecting)return;o.disconnect();
+    document.querySelectorAll('.tile').forEach((t,i)=>{const b=t.querySelector('b'),s=+b.dataset.s;setTimeout(()=>{t.querySelector('i').style.width=s+'%';
+      if(reduce){b.textContent=s;return}const t0=performance.now(),st=tt=>{const k=Math.min(1,(tt-t0)/1200);b.textContent=Math.round(s*(1-Math.pow(1-k,3)));if(k<1)requestAnimationFrame(st)};requestAnimationFrame(st)},i*90)})},{threshold:.3}).observe(document.getElementById('tiles'));
+}
+
+/* Fed section */
+function fedBlock(){
+  const FE=[['Jan 28','Hold',3.75,'First pause after three 2025 cuts'],['Mar 18','Hold',3.75,'Oil shock begins'],['Apr 29','Hold',3.75,'Easing bias kept; Logan objects'],['Jun 17','Hold',3.75,'"Hawkish pause"'],['Jul 29','Hold',3.75,'PCE above 3% since March'],['Sep 16','+25 bp',4.0,'Unanimous; first hike since 2023'],['Oct 28','Hold',4.0,'10–2; Cook, Hammack wanted a hike'],['Dec 9','+25 bp?',4.25,'Our call; ~97% priced'],['Q1 2027','Hold?',4.25,'Our call; SEP flat in 2027']];
+  document.getElementById('fedk').textContent=`${latest('DFEDTARU').v>=4?'3.75–4.00%':''} today · our call: 4.00–4.25% on Dec 9`;
+  document.getElementById('ev').innerHTML=FE.map((e,i)=>`<div class="ev${i>=7?' now':''}"><span class="mono">${e[0]}</span><span class="mono">${e[1]}${i===7?'<span class="caret"></span>':''}</span><p>${esc(e[3])}</p></div>`).join('');
+  const fs=document.getElementById('fs');
+  const drawF=()=>{const W=fs.clientWidth,H=fs.clientHeight;if(!W)return;const n=FE.length,pl=4,pr=48,pt=20,pb=26,lo=3.6,hi=4.4,x=i=>pl+i*(W-pl-pr)/(n-1),y=q=>pt+(hi-q)/(hi-lo)*(H-pt-pb);
+    let d='',dd='';FE.forEach((e,i)=>{if(i<7)d+=i?`H${x(i)}V${y(e[2])}`:`M${x(i)},${y(e[2])}`;if(i>=6)dd+=i===6?`M${x(i)},${y(e[2])}`:`H${x(i)}V${y(e[2])}`});
+    let g=[3.75,4,4.25].map(q=>`<line x1="${pl}" x2="${W-pr}" y1="${y(q)}" y2="${y(q)}" stroke="var(--rule)"/><text class="tk" x="${W}" y="${y(q)+4}" text-anchor="end">${q.toFixed(2)}</text>`).join('');
+    const on=fs.dataset.on;g+=`<path class="ln" pathLength="1" style="stroke-width:2.6;stroke-dasharray:1;stroke-dashoffset:${on?0:1};transition:stroke-dashoffset 1.6s ease" d="${d}"/><path d="${dd}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 5" opacity="${on?1:0}" style="transition:opacity .8s 1.4s"/>`;
+    g+=FE.map((e,i)=>`<circle cx="${x(i)}" cy="${y(e[2])}" r="3.4" fill="${i<7?'currentColor':'var(--bg)'}" stroke="currentColor" stroke-width="1.3"/>`).join('');
+    g+=[0,5,7].map(i=>`<text class="tk" x="${x(i)}" y="${H-6}" text-anchor="${i?'middle':'start'}">${FE[i][0]}</text>`).join('');
+    fs.style.color='var(--ink)';fs.innerHTML=g};
+  new ResizeObserver(drawF).observe(fs);
+  new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){fs.dataset.on=1;o.disconnect();requestAnimationFrame(()=>{const p=fs.querySelectorAll('path');if(p[0]){p[0].style.strokeDashoffset=0;p[1].setAttribute('opacity',1)}})}},{threshold:.4}).observe(fs);
+  const BASE=[['Fed funds (upper)',latest('DFEDTARU').v],['Prime rate',latest('DFEDTARU').v+3],['2-yr Treasury',latest('DGS2').v],['10-yr Treasury',latest('DGS10').v],['30-yr mortgage',latest('MORTGAGE30US').v]];
+  const SCN={hold:{d:[0,0,-.2,-.1,-.1],x:'A surprise to a market pricing a near-certain hike. Short yields drop, the dollar softens, rate-sensitive stocks rally. With core PCE at 3.3%, long yields could climb back on inflation fears.'},
+   h25:{d:[.25,.25,0,0,0],x:'Already priced in. Prime-linked loans, cards and HELOCs reset a quarter point higher; Treasury and mortgage rates barely move. Markets trade on the new dot plot and Chair Warsh’s guidance.'},
+   h50:{d:[.5,.5,.2,.1,.12],x:'A hawkish surprise. Short yields jump, mortgages push further above 7%, housing and growth stocks sell off, the dollar firms. It would signal the Fed sees the energy shock embedded in core prices.'}};
+  let shown=BASE.map((b,i)=>b[1]+SCN.h25.d[i]);
+  const setSc=k=>{const to=BASE.map((b,i)=>b[1]+SCN[k].d[i]),from=shown.slice(),t0=performance.now();
+    const paint=p=>{document.getElementById('scT').innerHTML=BASE.map((b,i)=>{const v=from[i]+(to[i]-from[i])*p,ch=v-b[1];return `<tr><td>${b[0]}</td><td>${b[1].toFixed(2)}%</td><td>${v.toFixed(2)}%</td><td>${Math.abs(ch)<.005?'—':(ch>0?'+':'−')+Math.round(Math.abs(ch)*100)+' bp'}</td></tr>`}).join('')};
+    const x=document.getElementById('scX');x.style.opacity=0;setTimeout(()=>{x.textContent=SCN[k].x;x.style.opacity=1},reduce?0:200);
+    if(reduce){paint(1);shown=to;return}const st=t=>{const p=Math.min(1,(t-t0)/700);paint(1-Math.pow(1-p,3));if(p<1)requestAnimationFrame(st);else shown=to};requestAnimationFrame(st)};
+  document.querySelectorAll('[data-s]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-s]').forEach(q=>q.setAttribute('aria-pressed',q===b));setSc(b.dataset.s)}));
+  setSc('h25');
+}
+
+function typeHL(){const h=document.getElementById('hl'),tx=h.dataset.text;if(reduce){h.textContent=tx;return}
+  const cr=document.createElement('span');cr.className='caret';h.append('',cr);let i=0;
+  const t=setInterval(()=>{h.firstChild.textContent=tx.slice(0,++i);if(i>=tx.length){clearInterval(t);setTimeout(()=>cr.remove(),1400)}},32)}
+
+async function init(){
+  typeHL();
+  let txt;try{txt=await (await fetch('data.txt')).text()}catch(e){document.getElementById('asof').textContent='Data file could not load';return}
+  parse(txt);M.forEach(zscore);
+  document.getElementById('asof').textContent=`Latest: payrolls ${dt(latest('PAYEMS').t,'m')} · PCE ${dt(latest('PCEPI').t,'m')} · yields ${dt(latest('DGS10').t,'d')}`;
+  scoreBlock();callBlock();tiles();buildSections();fedBlock();
+  document.getElementById('srcs').innerHTML=M.map(c=>`<li><a href="https://fred.stlouisfed.org/series/${c.id}">${esc(c.name)}</a> <span class="mono" style="font-size:12px;color:var(--mute)">${c.id}</span></li>`).join('');
+  document.getElementById('rng').innerHTML=RANGES.map(r=>`<button data-r="${r[0]}" aria-pressed="${r[0]===R}">${r[0]}</button>`).join('');
+  document.querySelectorAll('#rng button').forEach(b=>b.addEventListener('click',()=>setRange(b.dataset.r)));
+  ['ob','ob2'].forEach(id=>document.getElementById(id).addEventListener('click',()=>setOut(!OUT)));
+  const ro=new ResizeObserver(es=>{for(const en of es){const c=M.find(q=>'s-'+q.id===en.target.id);if(c)draw(c)}});
+  for(const c of M){const s=document.getElementById('s-'+c.id);ro.observe(s);
+    s.addEventListener('pointermove',e=>hover(c,e));s.addEventListener('pointerdown',e=>hover(c,e));s.addEventListener('pointerleave',()=>leave(c))}
+  new ResizeObserver(drawStory).observe(sv);
+  setTimeout(tick,80);
+}
+init();
+}
+</script>
+</body>
+</html>
