@@ -11,6 +11,7 @@ Line format (read by index.html):
                                        day steps between points in base 36
 """
 import csv
+import re
 import io
 import json
 import os
@@ -39,14 +40,15 @@ SPEC = [
     ("HOUST", "lvl", 0), ("PERMIT", "lvl", 0), ("MORTGAGE30US", "lvl", 2), ("HPIPONM226S", "yoy", 1),
     ("DFEDTARU", "lvl", 2), ("DGS2", "lvl", 2), ("DGS10", "lvl", 2), ("T10Y2Y", "lvl", 2),
     ("BAMLH0A0HYM2", "lvl", 2), ("NFCI", "lvl", 2), ("DTWEXBGS", "lvl", 1), ("SP500", "lvl", 0),
-    ("M2SL", "yoy", 1), ("DRTSCILM", "lvl", 1),
+    ("M2SL", "yoy", 1), ("DRTSCILM", "lvl", 1), ("DTB3", "lvl", 2), ("DFF", "lvl", 2),
 ]
 DAILY = {"T5YIE", "T5YIFR", "DCOILWTICO", "DFEDTARU", "DGS2", "DGS10", "T10Y2Y",
-         "BAMLH0A0HYM2", "DTWEXBGS", "SP500"}
+         "BAMLH0A0HYM2", "DTWEXBGS", "SP500", "DTB3", "DFF"}
 WEEKLY = {"ICSA", "CCSA", "MORTGAGE30US", "NFCI"}
 QUARTERLY = {"ECIALLCIV", "A191RL1Q225SBEA", "GDPNOW", "DRTSCILM"}
 # Recent daily/weekly lines the page uses for 1M-1Y views
-KEEP_RECENT = {"T5YIE", "DCOILWTICO", "ICSA", "MORTGAGE30US", "DGS2", "DGS10", "T10Y2Y", "SP500"}
+KEEP_RECENT = {"T5YIE", "DCOILWTICO", "ICSA", "MORTGAGE30US", "DGS2", "DGS10", "T10Y2Y", "SP500", "DTB3"}
+RAW = {}  # raw observations kept for meta.json
 
 
 def get(url):
@@ -63,6 +65,8 @@ def get(url):
 
 def fetch(sid):
     """Return [(YYYY-MM-DD, float or None)] from 2004 onward."""
+    if sid in RAW:
+        return RAW[sid]
     if KEY:
         q = urllib.parse.urlencode({"series_id": sid, "api_key": KEY, "file_type": "json",
                                     "observation_start": "2004-01-01"})
@@ -77,6 +81,7 @@ def fetch(sid):
             out.append((d, float(v)))
         except ValueError:
             out.append((d, None))
+    RAW[sid] = out
     return out
 
 
@@ -128,6 +133,123 @@ def build(sid, tr, dp):
     return lines
 
 
+MONTHS = {m: i + 1 for i, m in enumerate(["January", "February", "March", "April", "May", "June", "July",
+                                             "August", "September", "October", "November", "December"])}
+
+
+def fomc_meetings():
+    """Scheduled FOMC meetings from the Federal Reserve Board's calendar page."""
+    html = get("https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm")
+    out = []
+    for block in re.split(r'<div class="panel-heading">', html)[1:]:
+        ym = re.search(r"(\d{4}) FOMC Meetings", block)
+        if not ym:
+            continue
+        year = int(ym.group(1))
+        pairs = re.findall(r'fomc-meeting__month[^"]*"><strong>([^<]+)</strong>.*?fomc-meeting__date[^"]*">([^<]+)<',
+                           block, re.S)
+        for month, days in pairs:
+            months = [next((v for k, v in MONTHS.items() if k.startswith(x.strip()[:3].title())), 0)
+                      for x in month.split("/")]
+            nums = re.findall(r"\d+", days)
+            if not nums or not months[0]:
+                continue
+            m1, m2 = months[0], months[-1]
+            d1, d2 = int(nums[0]), int(nums[-1])
+            y2 = year + 1 if m2 < m1 else year
+            out.append({"start": f"{year}-{m1:02d}-{d1:02d}", "end": f"{y2}-{m2:02d}-{d2:02d}",
+                        "sep": "*" in days, "unscheduled": "unscheduled" in days.lower()})
+    out.sort(key=lambda x: x["start"])
+    if len(out) < 8:
+        raise ValueError("calendar parse found too few meetings")
+    return out
+
+
+def rate_changes():
+    """Every change in the fed funds target (upper bound) since 2015, from FRED."""
+    rows = [r for r in fetch("DFEDTARU") if r[1] is not None]
+    return [[rows[i][0], rows[i - 1][1], rows[i][1]] for i in range(1, len(rows))
+            if rows[i][1] != rows[i - 1][1] and rows[i][0] >= "2015-01-01"]
+
+
+def fed_projections():
+    """Median FOMC projections (Summary of Economic Projections) from FRED."""
+    out = {}
+    for sid in ["PCECTPIMD", "JCXFEMD", "UNRATEMD", "GDPC1MD", "FEDTARMD"]:
+        out[sid] = [[d[:4], v] for d, v in fetch(sid) if v is not None][-4:]
+    return out
+
+
+NODES = {
+    "root": "the next FOMC rate decision",
+    "infl": "U.S. inflation overall",
+    "infl_now": "current U.S. inflation readings (CPI, PCE, services)",
+    "infl_exp": "U.S. inflation expectations (surveys and market breakevens)",
+    "infl_cost": "U.S. cost pressures (wages, producer prices, oil and energy)",
+    "jobs": "the U.S. labor market overall",
+    "jobs_slack": "U.S. unemployment and labor-market slack",
+    "jobs_demand": "U.S. hiring, job openings and layoffs",
+    "jobs_growth": "U.S. growth momentum (GDP, consumer spending, industry)",
+}
+
+
+def ai_notes(meta):
+    """Optional: short current-events notes per tree node, written by Claude with web search.
+    Runs only when ANTHROPIC_API_KEY is set."""
+    akey = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not akey:
+        return None
+    nxt = next((m for m in meta["meetings"] if m["end"] >= date.today().isoformat()), None)
+    prompt = (
+        "You maintain a U.S. macro dashboard. Today is " + date.today().isoformat() + ". "
+        + ("The next FOMC meeting ends " + nxt["end"] + ". " if nxt else "")
+        + "Search the web for the most important news of the last 30 days for each topic below, "
+        "then return ONLY a JSON object with these keys: " + ", ".join(NODES) + ". "
+        "Each value is an object {\"note\": one or two plain sentences in your own words (no quotes from articles), "
+        "\"sources\": [{\"title\": ..., \"url\": ...}] up to 2}. Topics: "
+        + "; ".join(f"{k} = {v}" for k, v in NODES.items())
+    )
+    body = json.dumps({
+        "model": os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
+        "max_tokens": 4000,
+        "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 8}],
+        "messages": [{"role": "user", "content": prompt}],
+    }).encode()
+    req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body, headers={
+        "x-api-key": akey, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        resp = json.loads(r.read().decode())
+    text = "".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text")
+    a, b = text.find("{"), text.rfind("}")
+    notes = json.loads(text[a:b + 1])
+    clean = {}
+    for k in NODES:
+        n = notes.get(k) or {}
+        srcs = [s for s in (n.get("sources") or []) if str(s.get("url", "")).startswith("http")][:2]
+        if n.get("note"):
+            clean[k] = {"note": str(n["note"])[:400], "sources": srcs}
+    return {"generated": date.today().isoformat(), "model": resp.get("model"), "notes": clean}
+
+
+def write_meta():
+    path = os.path.join(ROOT, "meta.json")
+    meta = json.load(open(path)) if os.path.exists(path) else {}
+    for key, fn in [("meetings", fomc_meetings), ("changes", rate_changes), ("sep", fed_projections)]:
+        try:
+            meta[key] = fn()
+        except Exception as e:
+            print(f"  meta {key} kept from last run: {e}")
+    meta["generated"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    json.dump(meta, open(path, "w"), separators=(",", ":"))
+    try:
+        notes = ai_notes(meta)
+        if notes:
+            json.dump(notes, open(os.path.join(ROOT, "notes.json"), "w"), indent=1)
+            print(f"  notes.json: {len(notes['notes'])} topics")
+    except Exception as e:
+        print(f"  notes kept from last run: {e}")
+
+
 def main():
     old = {}
     if os.path.exists(OUT):
@@ -143,6 +265,7 @@ def main():
             out += [old[k] for k in (sid, sid + "_r") if k in old]
         time.sleep(0.3)
     open(OUT, "w", encoding="utf-8").write("\n".join(out) + "\n")
+    write_meta()
     print(f"wrote {len(out)} lines; {len(failed)} series kept from last run")
     for f in failed:
         print("  failed", f)
